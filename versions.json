@@ -117,7 +117,7 @@
       "dev": false
     },
     {
-      "version": "rolling",
+      "version": "devel",
       "architectures": [
         "amd64",
         "aarch64",
