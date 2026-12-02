@@ -122,11 +122,11 @@ jobs:
 
       - name: Set up QEMU
         if: matrix.emulated
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Build Python from the checked-out Alpine base
         if: inputs.local-alpine-version != ''
-        uses: ./.github/actions/build-python-local
+        uses: $/.github/actions/build-python-local
         with:
           alpine-version: ${{ inputs.local-alpine-version }}
           context: ${{ inputs.context }}

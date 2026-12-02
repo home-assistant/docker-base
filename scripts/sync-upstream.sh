@@ -20,6 +20,8 @@ fi
 
 OWNED_FILES=(
   .github/release-drafter.yml
+  .github/workflows/actions-lock.yml
+  .github/workflows/actions.lock
   .github/workflows/build-base-image.yml
   .github/workflows/builder.yml
   .github/workflows/release-drafter.yml
