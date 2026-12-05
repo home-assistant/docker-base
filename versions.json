@@ -33,6 +33,18 @@
         "armhf",
         "i386"
       ],
+      "latest": false,
+      "dev": false
+    },
+    {
+      "version": "3.25",
+      "architectures": [
+        "amd64",
+        "aarch64",
+        "armv7",
+        "armhf",
+        "i386"
+      ],
       "latest": true,
       "dev": false
     },
