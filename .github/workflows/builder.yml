@@ -16,13 +16,17 @@ on:
         description: Push the built images to GitHub Container Registry
         type: boolean
         default: false
+      reconcile_only:
+        description: Reconcile GHCR tags and remove unreferenced digest versions without building images
+        type: boolean
+        default: false
       release_tag:
         description: Publish the matching stable docker-base release from its fork tag
         type: string
         default: ""
 
 concurrency:
-  group: ${{ (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish) && 'publish-base-images' || format('build-base-images-{0}', github.run_id) }}
+  group: ${{ (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish || inputs.reconcile_only) && 'publish-base-images' || format('build-base-images-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -52,6 +56,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PUBLISH: ${{ inputs.publish }}
+          RECONCILE_ONLY: ${{ inputs.reconcile_only }}
           REQUESTED_RELEASE: ${{ inputs.release_tag }}
           PUBLISHED_RELEASE: ${{ github.event.release.tag_name }}
         run: |
@@ -70,6 +75,9 @@ jobs:
               ;;
             workflow_dispatch)
               push="${PUBLISH}"
+              if [[ "${RECONCILE_ONLY}" == true ]]; then
+                push=true
+              fi
               fast=false
               release_tag="${REQUESTED_RELEASE}"
               ;;
@@ -154,6 +162,7 @@ jobs:
 
   build_alpine:
     name: Alpine ${{ matrix.version }}
+    if: ${{ inputs.reconcile_only != true }}
     needs: init
     strategy:
       fail-fast: false
@@ -182,6 +191,7 @@ jobs:
 
   build_debian:
     name: Debian ${{ matrix.version }}
+    if: ${{ inputs.reconcile_only != true }}
     needs: init
     strategy:
       fail-fast: false
@@ -210,6 +220,7 @@ jobs:
 
   build_ubuntu:
     name: Ubuntu ${{ matrix.version }}
+    if: ${{ inputs.reconcile_only != true }}
     needs: init
     strategy:
       fail-fast: false
@@ -240,7 +251,7 @@ jobs:
     name: Python ${{ matrix.python_version }} (Alpine ${{ matrix.alpine_version }})
     needs: [init, build_alpine]
     # A failing dev build must not block the Python images of the stable releases.
-    if: ${{ !cancelled() && needs.init.result == 'success' }}
+    if: ${{ !cancelled() && inputs.reconcile_only != true && needs.init.result == 'success' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.init.outputs.python_matrix) }}
@@ -271,7 +282,7 @@ jobs:
 
   publish_release:
     name: Publish GitHub release
-    if: github.event_name == 'workflow_dispatch' && needs.init.outputs.release_tag != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_only != true && needs.init.outputs.release_tag != ''
     needs: [init, build_alpine, build_debian, build_ubuntu, build_python]
     runs-on: ubuntu-latest
     permissions:
@@ -298,7 +309,7 @@ jobs:
 
   prune_legacy_tags:
     name: Remove retired GHCR versions
-    if: ${{ !cancelled() && needs.init.outputs.release_tag != '' }}
+    if: ${{ !cancelled() && inputs.reconcile_only != true && needs.init.outputs.release_tag != '' }}
     needs: [init, build_alpine, build_debian, build_ubuntu, build_python]
     runs-on: ubuntu-latest
     permissions:
@@ -322,3 +333,42 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CURRENT_RELEASE: ${{ needs.init.outputs.release_tag }}
         run: python3 -I scripts/prune_ghcr_tags.py
+
+  reconcile_ghcr:
+    name: Reconcile GHCR digest versions
+    if: >-
+      ${{
+        always()
+        && needs.init.result == 'success'
+        && needs.init.outputs.push == 'true'
+        && (needs.build_alpine.result == 'success' || needs.build_alpine.result == 'skipped')
+        && (needs.build_debian.result == 'success' || needs.build_debian.result == 'skipped')
+        && (needs.build_ubuntu.result == 'success' || needs.build_ubuntu.result == 'skipped')
+        && (needs.build_python.result == 'success' || needs.build_python.result == 'skipped')
+        && needs.prune_legacy_tags.result != 'failure'
+      }}
+    needs: [init, build_alpine, build_debian, build_ubuntu, build_python, prune_legacy_tags]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Reconcile platform tags and unreferenced digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/prune_ghcr_tags.py --reconcile

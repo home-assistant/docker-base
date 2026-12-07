@@ -293,6 +293,23 @@ jobs:
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
           echo "digest=$(jq -er '."containerimage.descriptor".digest' "${metadata}")" >> "${GITHUB_OUTPUT}"
 
+          for arch in $(jq -r '.[]' <<< "${ARCHITECTURES}"); do
+            if [[ ! -f "manifest-digests/${arch}" ]]; then
+              continue
+            fi
+            read -r digest < "manifest-digests/${arch}"
+            if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid ${arch} image digest for ${image}"
+              exit 1
+            fi
+            for tag in "${tags[@]}"; do
+              docker buildx imagetools create \
+                --prefer-index=false \
+                --tag "${image}:${tag}-${arch}" \
+                "${image}@${digest}"
+            done
+          done
+
       - name: Attest the published manifest in GitHub Actions
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
