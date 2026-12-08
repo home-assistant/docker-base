@@ -225,16 +225,24 @@ def migrate_family(owner, family, arches):
         print(f"{root_name}: tags/digests changed during verification; skipping deletion", flush=True)
         return False
 
-    # A package version is retained only when that same package has a tagged
-    # reference to its digest.  OCI index descriptors point at the helper
-    # packages, not at untagged versions in the root package; protecting those
-    # descriptors here would leave SHA-only root versions behind forever.
     referenced_by_package = {
         name: {
             digest for digest in version_tag_map(items).values() if digest
         }
         for name, items in refreshed.items()
     }
+    # The root OCI index references one platform manifest per architecture.
+    # GHCR stores those child manifests in the root package too, even though
+    # they also have tags in the architecture helper packages. Deleting their
+    # untagged root-package versions leaves a valid-looking index whose pulls
+    # fail with MANIFEST_UNKNOWN.
+    repository = f"ghcr.io/{owner.lower()}/{root_name}"
+    for tag in sorted(verified_tags):
+        manifest = inspect(f"{repository}:{tag}")
+        for descriptor in manifest.get("manifests", []):
+            digest = normalize_digest(descriptor.get("digest"))
+            if digest:
+                referenced_by_package[root_name].add(digest)
 
     # The old workflow created one tagged package version per platform alias.
     # Delete only versions containing aliases and never a version that also

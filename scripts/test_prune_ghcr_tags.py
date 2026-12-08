@@ -106,7 +106,7 @@ class PruneTagsTest(unittest.TestCase):
             "aarch64-home-assistant-base-python",
         )
 
-    def test_migration_removes_root_aliases_but_keeps_pinned_tags_and_helpers(self):
+    def test_migration_keeps_oci_index_children_in_root_package(self):
         root = [
             digest_version(1, "f" * 64, "3.25", "latest", "3.25-2026.11.0", "3.25-2026.11.1"),
             digest_version(2, "c" * 64, "3.24-amd64"),
@@ -173,7 +173,6 @@ class PruneTagsTest(unittest.TestCase):
             [
                 ("https://api.example.test/users/owner/packages/container/home-assistant-base/versions/2", "DELETE"),
                 ("https://api.example.test/users/owner/packages/container/home-assistant-base/versions/3", "DELETE"),
-                ("https://api.example.test/users/owner/packages/container/home-assistant-base/versions/4", "DELETE"),
             ],
         )
 
