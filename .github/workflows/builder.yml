@@ -89,9 +89,17 @@ jobs:
           version="${GITHUB_SHA::7}"
           suffix=""
           if [[ -n "${release_tag}" ]]; then
-            if [[ ! "${release_tag}" =~ ^[0-9]{4}\.(0?[1-9]|1[0-2])\.[0-9]+$ ||
-                  "${GITHUB_REF}" != "refs/tags/${release_tag}" || "${push}" != true ]]; then
-              echo "::error::Release builds must publish from the matching stable release tag"
+            if [[ ! "${release_tag}" =~ ^[0-9]{4}\.(0?[1-9]|1[0-2])\.[0-9]+$ || "${push}" != true ]]; then
+              echo "::error::Release builds require a stable release tag and publish=true"
+              exit 1
+            fi
+            if [[ "${EVENT_NAME}" == release && "${GITHUB_REF}" != "refs/tags/${release_tag}" ]]; then
+              echo "::error::Release events must publish from the matching stable release tag"
+              exit 1
+            fi
+            if [[ "${EVENT_NAME}" == workflow_dispatch ]] &&
+               ! git ls-remote --exit-code origin "refs/tags/${release_tag}" >/dev/null 2>&1; then
+              echo "::error::Requested release tag ${release_tag} does not exist in the repository"
               exit 1
             fi
             version="${release_tag}"
