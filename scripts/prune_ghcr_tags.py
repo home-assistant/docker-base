@@ -225,16 +225,16 @@ def migrate_family(owner, family, arches):
         print(f"{root_name}: tags/digests changed during verification; skipping deletion", flush=True)
         return False
 
-    referenced = set()
-    for items in refreshed.values():
-        referenced.update(digest for digest in version_tag_map(items).values() if digest)
-    repository = f"ghcr.io/{owner.lower()}/{root_name}"
-    for tag in sorted(verified_tags):
-        manifest = inspect(f"{repository}:{tag}")
-        for descriptor in manifest.get("manifests", []):
-            digest = normalize_digest(descriptor.get("digest"))
-            if digest:
-                referenced.add(digest)
+    # A package version is retained only when that same package has a tagged
+    # reference to its digest.  OCI index descriptors point at the helper
+    # packages, not at untagged versions in the root package; protecting those
+    # descriptors here would leave SHA-only root versions behind forever.
+    referenced_by_package = {
+        name: {
+            digest for digest in version_tag_map(items).values() if digest
+        }
+        for name, items in refreshed.items()
+    }
 
     # The old workflow created one tagged package version per platform alias.
     # Delete only versions containing aliases and never a version that also
@@ -251,7 +251,7 @@ def migrate_family(owner, family, arches):
         endpoint = versions_endpoint(owner, name)
         for version in items:
             digest = normalize_digest(version.get("name"))
-            if tags(version) or not digest or digest in referenced:
+            if tags(version) or not digest or digest in referenced_by_package[name]:
                 continue
             if delete_version_if_unchanged(endpoint, version, require_no_tags=True):
                 print(f"{name}: removed unreferenced digest {digest}", flush=True)

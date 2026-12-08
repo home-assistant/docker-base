@@ -111,6 +111,7 @@ class PruneTagsTest(unittest.TestCase):
             digest_version(1, "f" * 64, "3.25", "latest", "3.25-2026.11.0", "3.25-2026.11.1"),
             digest_version(2, "c" * 64, "3.24-amd64"),
             digest_version(3, "d" * 64),
+            digest_version(4, "a" * 64),
         ]
         helpers = {
             "amd64": [digest_version(10, "a" * 64, "3.25", "latest", "3.25-2026.11.0", "3.25-2026.11.1")],
@@ -172,6 +173,7 @@ class PruneTagsTest(unittest.TestCase):
             [
                 ("https://api.example.test/users/owner/packages/container/home-assistant-base/versions/2", "DELETE"),
                 ("https://api.example.test/users/owner/packages/container/home-assistant-base/versions/3", "DELETE"),
+                ("https://api.example.test/users/owner/packages/container/home-assistant-base/versions/4", "DELETE"),
             ],
         )
 
