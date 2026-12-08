@@ -52,15 +52,15 @@ Notes on the 32-bit variants:
 All images are published to `ghcr.io/seb5594/<image>` as multi-arch manifests, so `docker pull` picks the right architecture automatically.
 
 ```bash
-docker pull ghcr.io/seb5594/home-assistant-base:3.23
+docker pull ghcr.io/seb5594/home-assistant-base:3.25
 ```
 
 | Image | OS | Tags | `latest` |
 |-------|----|------|----------|
-| `home-assistant-base` | Alpine | `3.22`, `3.23`, `3.24`, `dev` | `3.24` |
+| `home-assistant-base` | Alpine | `3.22`, `3.23`, `3.24`, `3.25`, `dev` | `3.25` |
 | `home-assistant-base-debian` | Debian | `bookworm`, `trixie`, `dev` | `trixie` |
 | `home-assistant-base-ubuntu` | Ubuntu | `22.04`, `24.04`, `26.04`, `dev` | `26.04` |
-| `home-assistant-base-python` | Alpine | `<python>-alpine<alpine>`, for example `3.14-alpine3.24` | `3.14-alpine3.24` |
+| `home-assistant-base-python` | Alpine | `<python>-alpine<alpine>`, for example `3.14-alpine3.25` | `3.14-alpine3.25` |
 
 The table shows the state at the time of writing. [`versions.json`](versions.json) always has the releases that are currently pinned, including the architectures of each one.
 
@@ -68,19 +68,21 @@ Every release is published with these tags:
 
 | Tag | Meaning |
 |-----|---------|
-| `3.24` | Newest build of this release |
-| `3.24-2026.11.0` | Alpine 3.24 image for the upstream docker-base release `2026.11.0` |
+| `3.25` | Newest build of this release |
+| `3.25-2026.11.0` | Alpine 3.25 image for the upstream docker-base release `2026.11.0` |
 | `latest` | The newest stable release |
 | `dev` | The experimental channel. Release builds also get a tag such as `dev-2026.11.0` |
 
-Python images exist for the newest three Python releases on every stable Alpine release (for example `3.15-alpine3.24`). The `dev` channel combines only the newest Python release with Alpine edge (for example `3.15-dev`).
+Python images exist for the newest three Python releases on every stable Alpine release (for example `3.15-alpine3.25`). The `dev` channel combines only the newest Python release with Alpine edge (for example `3.15-dev`).
 `latest` points to the newest Python release that is at least 90 days old, so a fresh release does not become the default right away.
 
-Each tag points to one multi-architecture manifest. The platform builds are stored by digest in the same package.
+Each tag points to one multi-architecture manifest. The platform builds are stored in clear-text tags in
+technical helper packages such as `amd64-home-assistant-base` and `aarch64-home-assistant-base`.
+Those helper packages are implementation details; users should pull only the multi-arch main package.
 
 ### Channels
 
-The stable releases are the default. Use the numbered or named tags (`3.24`, `trixie`, `24.04`, `3.14-alpine3.24`) for anything that should keep working.
+The stable releases are the default. Use the numbered or named tags (`3.25`, `trixie`, `24.04`, `3.14-alpine3.25`) for anything that should keep working.
 
 The `dev` channel is experimental. It is built from the development branch of each distribution:
 
@@ -111,8 +113,8 @@ Details:
 - **New Python releases.** When a new Python release appears before the source repository has a Dockerfile for it, one is generated from the newest existing one and marked with `python/<version>/.auto-generated`. It is removed automatically as soon as the source repository ships its own.
 - **Pull requests and pushes** only build the stable releases on `amd64`, `aarch64` and `i386`, to give quick feedback. The slow emulated builds and the `dev` images run on schedule, on release and when started manually.
 - **Python builds.** Runs with publishing disabled build Python on the Alpine Dockerfile from the same checkout. Publishing runs verify the provenance of the Alpine manifest created by that run and build Python against its digest.
-- **Publishing.** Stable upstream releases get the same GitHub release tag in the fork and the full upstream version as a suffix on GHCR, for example `3.23-2026.11.0`. The fork release is published after the images succeed. Weekly and regular manual runs refresh the moving aliases. Signed provenance is stored in GitHub Actions and can be checked with `gh attestation verify oci://ghcr.io/seb5594/home-assistant-base:3.23-2026.11.0 --repo seb5594/home-assistant-base-multi-arch`.
-- **Registry cleanup.** Release builds remove obsolete monthly or daily tags once their release-tagged counterparts exist. The cleanup also handles retired Python dev builds, old Cosign sidecars and superseded packages.
+- **Publishing.** Stable upstream releases get the same GitHub release tag in the fork and the full upstream version as a suffix on GHCR, for example `3.25-2026.11.0`. The fork release is published after the images succeed. Weekly and regular manual runs refresh the moving aliases. Signed provenance is stored in GitHub Actions and can be checked with `gh attestation verify oci://ghcr.io/seb5594/home-assistant-base:3.25-2026.11.0 --repo seb5594/home-assistant-base-multi-arch`.
+- **Registry cleanup.** Release builds remove obsolete monthly or daily tags once their release-tagged counterparts exist. A verified migration removes the old root platform aliases and untagged SHA-only versions only after the root index and all helper packages agree. Pinned `-2026.11.0` and `-2026.11.1` tags are retained.
 - **Failures.** The ARM variants are best effort: if one of them fails, the remaining architectures are still published and the failed job is visible in the run.
 
 ### Setup for your own fork
@@ -141,8 +143,8 @@ To use a specific Alpine base version:
 
 ```bash
 docker buildx build \
-  --build-arg ALPINE_VERSION=3.23 \
-  -t base:3.23 \
+  --build-arg ALPINE_VERSION=3.25 \
+  -t base:3.25 \
   alpine/
 ```
 
@@ -164,13 +166,13 @@ docker buildx build \
   ubuntu/
 ```
 
-Python 3.14 image, using the Alpine 3.24 base image from GHCR:
+Python 3.14 image, using the Alpine 3.25 base image from GHCR:
 
 ```bash
 docker buildx build \
   --build-arg BASE_IMAGE=ghcr.io/seb5594/home-assistant-base \
-  --build-arg BASE_VERSION=3.24 \
-  -t base-python:3.14-alpine3.24 \
+  --build-arg BASE_VERSION=3.25 \
+  -t base-python:3.14-alpine3.25 \
   python/3.14/
 ```
 
@@ -181,9 +183,9 @@ For another architecture, set the platform. Building for a platform other than t
 docker buildx build \
   --platform linux/arm/v7 \
   --build-arg BASE_IMAGE=ghcr.io/seb5594/home-assistant-base \
-  --build-arg BASE_VERSION=3.24 \
+  --build-arg BASE_VERSION=3.25 \
   --build-arg PYTHON_OPTIMIZATIONS= \
-  -t base-python:3.14-alpine3.24-armv7 \
+  -t base-python:3.14-alpine3.25-armv7 \
   python/3.14/
 ```
 
@@ -191,13 +193,14 @@ The platforms to use are `linux/amd64`, `linux/arm64`, `linux/arm/v7`, `linux/ar
 
 ## Deutsch
 
-Dieses Repository ist ein Fork von [home-assistant/docker-base](https://github.com/home-assistant/docker-base). Es bietet die Home-Assistant-Basis-Images (Alpine, Debian, Ubuntu, Python) weiterhin für die Architekturen an, die Home Assistant aufgegeben hat: `armv7`, `armhf` und `i386`. Dazu kommen `amd64` und `aarch64`. Die fertigen Images liegen auf `ghcr.io/seb5594/<image>` und sind Multi-Arch-Manifeste, Docker wählt die passende Architektur selbst.
+Dieses Repository ist ein Fork von [home-assistant/docker-base](https://github.com/home-assistant/docker-base). Es bietet die Home-Assistant-Basis-Images (Alpine, Debian, Ubuntu, Python) weiterhin für die Architekturen an, die Home Assistant aufgegeben hat: `armv7`, `armhf` und `i386`. Dazu kommen `amd64` und `aarch64`. Die fertigen Images liegen auf `ghcr.io/seb5594/<image>` und sind Multi-Arch-Manifeste, Docker wählt die passende Architektur selbst. Alpine 3.25 ist das neueste stabile Release und wird über `latest` ausgeliefert.
 
 Was dieser Fork ergänzt:
 
 - **Legacy-Architekturen**, überall dort, wo die Distribution sie noch liefert. Ubuntu bietet nur `armv7`, Debian `bookworm` und `testing` haben kein `armhf`.
 - **Zwei Kanäle**: Standard sind die stabilen Releases. Der experimentelle Kanal `dev` basiert auf Alpine `edge`, Debian `testing` und dem neuesten Ubuntu. Er wird jede Woche neu gebaut und kann brechen, wenn sich die Distribution ändert. Auf Alpine `edge` läuft jeweils nur die neueste Python-Version, zum Beispiel `3.15-dev`.
-- **Release-Tags**: Neue stabile Releases von `home-assistant/docker-base` werden täglich erkannt und mit exakt derselben Version veröffentlicht. Der passende GHCR-Tag lautet zum Beispiel `3.23-2026.11.0`.
+- **Release-Tags**: Neue stabile Releases von `home-assistant/docker-base` werden täglich erkannt und mit exakt derselben Version veröffentlicht. Der passende GHCR-Tag lautet zum Beispiel `3.25-2026.11.0`.
+- **Multi-Arch-Aufbau**: Das Hauptpaket `home-assistant-base` (sowie Debian, Ubuntu und Python) ist die einzige empfohlene Pull-Quelle. Architektur-Pakete wie `amd64-home-assistant-base` oder `aarch64-home-assistant-base` sind technische Bausteine und nicht für normale Abhängigkeiten gedacht. `latest` zeigt bei Alpine auf 3.25.
 - **Automatisches Pinning** der neuesten unterstützten Alpine-, Debian- und Ubuntu-LTS-Releases sowie der drei neuesten Python-Versionen in [`versions.json`](versions.json), täglich geprüft.
 - **Abgleich mit dem Quell-Repository**: Neue Komponentenversionen, Patches und Python-Versionen aus `home-assistant/docker-base` werden täglich eingespielt. Eigene Änderungen an den übernommenen Dateien sind bewusst minimal gehalten. Bei einem Konflikt wird nichts gepusht, stattdessen wird ein Issue angelegt.
 - **Wöchentlich neu gebaute Images**, damit Sicherheitsupdates des Betriebssystems enthalten sind.

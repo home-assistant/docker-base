@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       reconcile_only:
-        description: Reconcile GHCR tags and remove unreferenced digest versions without building images
+        description: Verify the new GHCR layout and safely remove legacy aliases without building images
         type: boolean
         default: false
       release_tag:
@@ -334,8 +334,8 @@ jobs:
           CURRENT_RELEASE: ${{ needs.init.outputs.release_tag }}
         run: python3 -I scripts/prune_ghcr_tags.py
 
-  reconcile_ghcr:
-    name: Reconcile GHCR digest versions
+  migrate_ghcr:
+    name: Migrate GHCR layout and prune digest versions
     if: >-
       ${{
         always()
@@ -368,7 +368,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Reconcile platform tags and unreferenced digests
+      - name: Migrate GHCR layout and remove unreferenced digests
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/prune_ghcr_tags.py --reconcile
+        run: python3 -I scripts/prune_ghcr_tags.py --migrate

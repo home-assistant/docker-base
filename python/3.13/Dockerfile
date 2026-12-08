@@ -1,5 +1,5 @@
-ARG BASE_IMAGE=ghcr.io/home-assistant/base
-ARG BASE_VERSION=3.23
+ARG BASE_IMAGE=ghcr.io/seb5594/home-assistant-base
+ARG BASE_VERSION=3.25
 ARG BUILD_FROM=${BASE_IMAGE}:${BASE_VERSION}
 
 ####################

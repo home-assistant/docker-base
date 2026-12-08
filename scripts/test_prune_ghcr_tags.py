@@ -8,6 +8,14 @@ def package_version(identifier, *tags):
     return {"id": identifier, "name": f"version-{identifier}", "metadata": {"container": {"tags": tags}}}
 
 
+def digest_version(identifier, digest, *tags):
+    return {
+        "id": identifier,
+        "name": f"sha256:{digest}",
+        "metadata": {"container": {"tags": tags}},
+    }
+
+
 class PruneTagsTest(unittest.TestCase):
     def test_preserves_aliases_and_versions_without_replacement(self):
         versions = [
@@ -87,6 +95,110 @@ class PruneTagsTest(unittest.TestCase):
         self.assertEqual(cleanup.cosign_sidecar(repo, tag, manifests.__getitem__), [digest])
         manifests[f"{repo}@{digest}"]["subject"]["digest"] = digest
         self.assertIsNone(cleanup.cosign_sidecar(repo, tag, manifests.__getitem__))
+
+    def test_helper_packages_use_clear_architecture_names(self):
+        self.assertEqual(
+            cleanup.helper_package_name("base", "amd64"),
+            "amd64-home-assistant-base",
+        )
+        self.assertEqual(
+            cleanup.helper_package_name("base-python", "aarch64"),
+            "aarch64-home-assistant-base-python",
+        )
+
+    def test_migration_removes_root_aliases_but_keeps_pinned_tags_and_helpers(self):
+        root = [
+            digest_version(1, "f" * 64, "3.25", "latest", "3.25-2026.11.0", "3.25-2026.11.1"),
+            digest_version(2, "c" * 64, "3.24-amd64"),
+            digest_version(3, "d" * 64),
+        ]
+        helpers = {
+            "amd64": [digest_version(10, "a" * 64, "3.25", "latest", "3.25-2026.11.0", "3.25-2026.11.1")],
+            "aarch64": [digest_version(11, "b" * 64, "3.25", "latest", "3.25-2026.11.0", "3.25-2026.11.1")],
+        }
+        packages = {
+            "home-assistant-base": root,
+            "amd64-home-assistant-base": helpers["amd64"],
+            "aarch64-home-assistant-base": helpers["aarch64"],
+        }
+
+        def versions(endpoint):
+            package = endpoint.split("/packages/container/", 1)[1].split("/versions", 1)[0]
+            return packages[package]
+
+        def request_side_effect(url, method="GET"):
+            if method == "DELETE":
+                return None
+            package, identifier = url.split("/packages/container/", 1)[1].split("/versions/", 1)
+            return next(version for version in packages[package] if str(version["id"]) == identifier)
+
+        manifests = {
+            "ghcr.io/owner/home-assistant-base:3.25": {
+                "manifests": [
+                    {"digest": "sha256:" + "a" * 64, "platform": {"os": "linux", "architecture": "amd64"}},
+                    {"digest": "sha256:" + "b" * 64, "platform": {"os": "linux", "architecture": "arm64"}},
+                ]
+            },
+            "ghcr.io/owner/home-assistant-base:latest": {
+                "manifests": [
+                    {"digest": "sha256:" + "a" * 64, "platform": {"os": "linux", "architecture": "amd64"}},
+                    {"digest": "sha256:" + "b" * 64, "platform": {"os": "linux", "architecture": "arm64"}},
+                ]
+            },
+            "ghcr.io/owner/home-assistant-base:3.25-2026.11.0": {
+                "manifests": [
+                    {"digest": "sha256:" + "a" * 64, "platform": {"os": "linux", "architecture": "amd64"}},
+                    {"digest": "sha256:" + "b" * 64, "platform": {"os": "linux", "architecture": "arm64"}},
+                ]
+            },
+            "ghcr.io/owner/home-assistant-base:3.25-2026.11.1": {
+                "manifests": [
+                    {"digest": "sha256:" + "a" * 64, "platform": {"os": "linux", "architecture": "amd64"}},
+                    {"digest": "sha256:" + "b" * 64, "platform": {"os": "linux", "architecture": "arm64"}},
+                ]
+            },
+        }
+        with (
+            patch.dict(cleanup.os.environ, {"GITHUB_API_URL": "https://api.example.test"}),
+            patch.object(cleanup, "list_versions", side_effect=versions),
+            patch.object(cleanup, "inspect", side_effect=manifests.__getitem__),
+            patch.object(cleanup, "request", side_effect=request_side_effect) as request,
+        ):
+            cleanup.migrate_family("owner", "base", ["amd64", "aarch64"])
+
+        deleted = [call.args for call in request.call_args_list if len(call.args) == 2 and call.args[1] == "DELETE"]
+        self.assertEqual(
+            deleted,
+            [
+                ("https://api.example.test/users/owner/packages/container/home-assistant-base/versions/2", "DELETE"),
+                ("https://api.example.test/users/owner/packages/container/home-assistant-base/versions/3", "DELETE"),
+            ],
+        )
+
+    def test_migration_aborts_when_a_digest_changes_before_delete(self):
+        root = [digest_version(1, "f" * 64, "3.25", "latest")]
+        changed_root = [digest_version(1, "e" * 64, "3.25", "latest")]
+        helper = [digest_version(10, "a" * 64, "3.25", "latest")]
+        calls = 0
+
+        def versions(endpoint):
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                return changed_root
+            return root if "home-assistant-base" in endpoint and "amd64-" not in endpoint and "aarch64-" not in endpoint else helper
+
+        manifest = {"manifests": [
+            {"digest": "sha256:" + "a" * 64, "platform": {"os": "linux", "architecture": "amd64"}},
+        ]}
+        with (
+            patch.dict(cleanup.os.environ, {"GITHUB_API_URL": "https://api.example.test"}),
+            patch.object(cleanup, "list_versions", side_effect=versions),
+            patch.object(cleanup, "inspect", return_value=manifest),
+            patch.object(cleanup, "request") as request,
+        ):
+            cleanup.migrate_family("owner", "base", ["amd64"])
+        self.assertFalse(any(len(call.args) == 2 and call.args[1] == "DELETE" for call in request.call_args_list))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 name: Reusable workflow building a multi-arch image
 
-# Build native and legacy platforms on their original runners, then publish an OCI index.
+# Build native and legacy platforms on their original runners. Each platform is
+# first published to its clear-text architecture package; the main package is
+# then assembled as a single OCI multi-arch index from those platform images.
 
 on:
   workflow_call:
@@ -97,7 +99,7 @@ jobs:
             | {include: [
                 .[] as $arch
                 | ($targets[$arch] // error("Unsupported architecture: " + $arch))
-                + {arch: $arch, image: "\($prefix)/\($name)"}
+                + {arch: $arch, image: "\($prefix)/\($arch)-\($name)"}
               ]}
           ' <<< "${ARCHITECTURES}")"
           echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
@@ -114,6 +116,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    # amd64 and aarch64 are required for every published index. Legacy
+    # architectures are best effort because upstream runners/base images may
+    # temporarily lack support for them.
+    continue-on-error: ${{ matrix.arch == 'armv7' || matrix.arch == 'armhf' || matrix.arch == 'i386' }}
     steps:
       - name: Checkout the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -173,6 +179,27 @@ jobs:
           [[ "${verified}" == true ]]
           echo "build-arg=BUILD_FROM=${reference}" >> "${GITHUB_OUTPUT}"
 
+      - name: Compute architecture image tags
+        if: inputs.push
+        id: tags
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.image }}
+          IMAGE_TAGS: ${{ inputs.image-tags }}
+        run: |
+          {
+            while IFS= read -r tag; do
+              [[ -n "${tag//[[:space:]]/}" ]] || continue
+              printf '%s:%s\n' "${IMAGE}" "${tag}"
+            done <<< "${IMAGE_TAGS}"
+          } > tags.txt
+          [[ -s tags.txt ]]
+          {
+            echo 'tags<<EOF'
+            cat tags.txt
+            echo EOF
+          } >> "${GITHUB_OUTPUT}"
+
       - name: Build image
         if: inputs.local-alpine-version == ''
         id: build
@@ -184,7 +211,8 @@ jobs:
           pull: true
           provenance: false
           sbom: false
-          outputs: ${{ inputs.push && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true,compression=zstd,compression-level=9,force-compression=true,oci-mediatypes=true', matrix.image) || 'type=cacheonly' }}
+          tags: ${{ inputs.push && steps.tags.outputs.tags || '' }}
+          outputs: ${{ inputs.push && 'type=image,push=true,compression=zstd,compression-level=9,force-compression=true,oci-mediatypes=true' || 'type=cacheonly' }}
           cache-from: ${{ inputs.cache-gha && format('type=gha,scope={0}-{1}', matrix.arch, inputs.cache-gha-scope) || '' }}
           cache-to: ${{ inputs.cache-gha && format('type=gha,mode=max,scope={0}-{1}', matrix.arch, inputs.cache-gha-scope) || '' }}
           build-args: |
@@ -268,7 +296,7 @@ jobs:
             if [[ -f "manifest-digests/${arch}" ]] &&
                read -r digest < "manifest-digests/${arch}" &&
                [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              sources+=("${image}@${digest}")
+              sources+=("ghcr.io/${OWNER,,}/${arch}-${IMAGE_NAME}@${digest}")
             elif [[ "${arch}" == amd64 || "${arch}" == aarch64 ]]; then
               echo "::error::Missing required ${arch} image from this run for ${image}:${tags[0]}"
               exit 1
@@ -292,23 +320,6 @@ jobs:
             --metadata-file "${metadata}" "${tag_args[@]}" "${sources[@]}"
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
           echo "digest=$(jq -er '."containerimage.descriptor".digest' "${metadata}")" >> "${GITHUB_OUTPUT}"
-
-          for arch in $(jq -r '.[]' <<< "${ARCHITECTURES}"); do
-            if [[ ! -f "manifest-digests/${arch}" ]]; then
-              continue
-            fi
-            read -r digest < "manifest-digests/${arch}"
-            if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "::error::Invalid ${arch} image digest for ${image}"
-              exit 1
-            fi
-            for tag in "${tags[@]}"; do
-              docker buildx imagetools create \
-                --prefer-index=false \
-                --tag "${image}:${tag}-${arch}" \
-                "${image}@${digest}"
-            done
-          done
 
       - name: Attest the published manifest in GitHub Actions
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

@@ -1,4 +1,4 @@
-"""Reconcile and prune versions from the base image packages."""
+"""Safely migrate and prune versions from the base image packages."""
 
 import argparse
 import json
@@ -16,7 +16,7 @@ DAILY_TAG = re.compile(r"(.+-\d{4}\.\d{2})\.\d{2}\.\d+")
 MONTHLY_TAG = re.compile(r".+-\d{4}\.\d{2}")
 PYTHON_DEV_TAG = re.compile(r"(\d+\.\d+)-dev(?:-\d{4}\.\d{2}(?:\.\d+){0,2})?")
 COSIGN_TAG = re.compile(r"sha256-([a-f0-9]{64})(?:\.(sig|att))?")
-PINNED_RELEASE_TAG = re.compile(r".+-2026\.11\.[01](?:-.+)?$")
+PINNED_RELEASE_TAG = re.compile(r"^(?!\d+\.\d+-dev(?:-|$)).+-2026\.11\.[01](?:-.+)?$")
 SIGSTORE_BUNDLE = "application/vnd.dev.sigstore.bundle.v0.3+json"
 PLATFORMS = {
     "amd64": ("amd64", ""),
@@ -48,13 +48,9 @@ def obsolete_tag(tag, existing_tags, is_python, newest_python, release):
     """Keep aliases and legacy tags without a matching upstream release image."""
     platform = PLATFORM_TAG_SUFFIX.search(tag)
     if platform:
-        suffix = platform.group(0)
-        tag = tag[:-len(suffix)]
-        existing_tags = {
-            candidate[:-len(suffix)]
-            for candidate in existing_tags
-            if candidate.endswith(suffix)
-        }
+        # Platform aliases are removed only by migrate_packages(), after the
+        # new helper packages and root OCI index have been verified together.
+        return False
     if PINNED_RELEASE_TAG.fullmatch(tag):
         return False
     dev = PYTHON_DEV_TAG.fullmatch(tag) if is_python else None
@@ -114,113 +110,158 @@ def platform_suffix(descriptor):
     return None
 
 
-def reconcile_package(owner, name):
-    """Tag live platform manifests clearly and delete only unreferenced digests."""
-    endpoint = versions_endpoint(owner, name)
-    versions = list_versions(endpoint)
-    if not versions:
-        print(f"{name}: no package versions found", flush=True)
-        return
+def helper_package_name(family, arch):
+    """Return the public technical package for one architecture."""
+    return f"{arch}-home-assistant-{family}"
 
-    initial_tags = collect_tags(versions)
-    if not initial_tags:
-        print(f"{name}: no tagged versions found; keeping all untagged versions", flush=True)
-        return
 
-    repository = f"ghcr.io/{owner.lower()}/{name}"
-    initial_tag_map = version_tag_map(versions)
+def is_platform_alias(tag):
+    return PLATFORM_TAG_SUFFIX.search(tag) is not None
+
+
+def version_snapshot(version):
+    return (
+        version.get("id"),
+        version.get("name"),
+        tuple(sorted(tags(version))),
+    )
+
+
+def package_snapshot(versions):
+    return tuple(sorted(version_snapshot(version) for version in versions))
+
+
+def manifest_platform_digests(manifest, arches):
+    """Map supported Linux architectures in an OCI index to their digests."""
+    result = {}
+    for descriptor in manifest.get("manifests", []):
+        arch = platform_suffix(descriptor)
+        digest = normalize_digest(descriptor.get("digest"))
+        if arch in arches and digest:
+            if arch in result and result[arch] != digest:
+                return None
+            result[arch] = digest
+    return result
+
+
+def verify_family(owner, family, arches, root_versions, helper_versions):
+    """Verify that a root tag and every helper tag describe the same index."""
+    root_name = f"home-assistant-{family}"
+    root_repository = f"ghcr.io/{owner.lower()}/{root_name}"
+    root_digests = version_tag_map(root_versions)
+    helper_digests = {
+        arch: version_tag_map(helper_versions[arch]) for arch in arches
+    }
+    root_tags = {
+        tag for tag in collect_tags(root_versions)
+        if not is_platform_alias(tag) and not COSIGN_TAG.fullmatch(tag)
+    }
+    verified = set()
+    for tag in sorted(root_tags):
+        if any(tag not in helper_digests[arch] for arch in arches):
+            continue
+        manifest = inspect(f"{root_repository}:{tag}")
+        platform_digests = manifest_platform_digests(manifest, arches)
+        if not platform_digests:
+            continue
+        if all(platform_digests.get(arch) == helper_digests[arch][tag] for arch in arches):
+            verified.add(tag)
+
+    if "latest" in root_tags and "latest" not in verified:
+        print(f"{root_name}: latest is not verified against every helper package", flush=True)
+        return set()
+    if not verified:
+        print(f"{root_name}: no root tag could be verified against helper packages", flush=True)
+    return verified
+
+
+def delete_version_if_unchanged(endpoint, version, *, require_no_tags=False):
+    """Delete a package version only after an immediate tag/digest re-check."""
+    url = f"{endpoint}/{version['id']}"
+    current = request(url)
+    if not current or version_snapshot(current) != version_snapshot(version):
+        print(f"{endpoint}: version {version.get('id')} changed; keeping it", flush=True)
+        return False
+    if require_no_tags and tags(current):
+        print(f"{endpoint}: version {version.get('id')} gained tags; keeping it", flush=True)
+        return False
+    request(url, "DELETE")
+    return True
+
+
+def migrate_family(owner, family, arches):
+    """Remove old root aliases and SHA-only versions after safe verification."""
+    root_name = f"home-assistant-{family}"
+    root_endpoint = versions_endpoint(owner, root_name)
+    root_versions = list_versions(root_endpoint)
+    if not root_versions:
+        print(f"{root_name}: no package versions found", flush=True)
+        return False
+
+    helper_versions = {
+        arch: list_versions(versions_endpoint(owner, helper_package_name(family, arch)))
+        for arch in arches
+    }
+    if any(not helper_versions[arch] for arch in arches):
+        print(f"{root_name}: helper package set is incomplete; skipping migration", flush=True)
+        return False
+
+    verified_tags = verify_family(owner, family, arches, root_versions, helper_versions)
+    if not verified_tags:
+        print(f"{root_name}: migration not verified; no versions will be deleted", flush=True)
+        return False
+
+    package_versions = {root_name: root_versions}
+    package_versions.update({helper_package_name(family, arch): helper_versions[arch] for arch in arches})
+    snapshots = {name: package_snapshot(items) for name, items in package_versions.items()}
+
+    # Re-list every package immediately before planning deletions. Any change
+    # means a concurrent publish is in progress, so this family is untouched.
+    refreshed = {
+        name: list_versions(versions_endpoint(owner, name))
+        for name in package_versions
+    }
+    if any(package_snapshot(refreshed[name]) != snapshots[name] for name in package_versions):
+        print(f"{root_name}: tags/digests changed during verification; skipping deletion", flush=True)
+        return False
+
     referenced = set()
-    referenced.update(digest for digest in initial_tag_map.values() if digest)
-    platform_aliases = {}
-
-    for tag in sorted(initial_tags):
+    for items in refreshed.values():
+        referenced.update(digest for digest in version_tag_map(items).values() if digest)
+    repository = f"ghcr.io/{owner.lower()}/{root_name}"
+    for tag in sorted(verified_tags):
         manifest = inspect(f"{repository}:{tag}")
-        subject_digest = normalize_digest((manifest.get("subject") or {}).get("digest"))
-        if subject_digest:
-            referenced.add(subject_digest)
-
         for descriptor in manifest.get("manifests", []):
             digest = normalize_digest(descriptor.get("digest"))
-            if not digest:
-                raise ValueError(f"{name}:{tag} contains an invalid manifest digest")
-            referenced.add(digest)
+            if digest:
+                referenced.add(digest)
 
-            suffix = platform_suffix(descriptor)
-            if not suffix:
-                print(f"{name}:{tag} has a referenced platform without a safe text tag", flush=True)
-                continue
-            alias = f"{tag}-{suffix}"
-            if len(alias) > 128:
-                print(f"{name}:{tag} platform alias exceeds the registry tag limit", flush=True)
-                continue
-            previous = platform_aliases.get(alias)
-            if previous and previous != digest:
-                raise ValueError(f"{name}:{alias} maps to more than one platform digest")
-            if alias in initial_tag_map and initial_tag_map[alias] != digest:
-                raise ValueError(f"{name}:{alias} already points to a different digest")
-            platform_aliases[alias] = digest
-
-    for alias, digest in sorted(platform_aliases.items()):
-        if initial_tag_map.get(alias) == digest:
-            continue
-        print(f"{name}: tagging {alias}", flush=True)
-        subprocess.check_call(
-            [
-                "docker", "buildx", "imagetools", "create",
-                "--prefer-index=false",
-                "--tag", f"{repository}:{alias}",
-                f"{repository}@{digest}",
-            ]
-        )
-
-    current_versions = list_versions(endpoint)
-    current_tag_map = version_tag_map(current_versions)
-    expected_tag_map = dict(initial_tag_map)
-    expected_tag_map.update(platform_aliases)
-    if current_tag_map != expected_tag_map:
-        print(f"{name}: tags changed during reconciliation; skipping orphan cleanup", flush=True)
-        return
-
-    unverified_aliases = [
-        alias for alias, digest in platform_aliases.items()
-        if alias not in current_tag_map or current_tag_map[alias] != digest
+    # The old workflow created one tagged package version per platform alias.
+    # Delete only versions containing aliases and never a version that also
+    # carries a canonical tag.
+    alias_candidates = [
+        version for version in refreshed[root_name]
+        if tags(version) and all(is_platform_alias(tag) for tag in tags(version))
     ]
-    if unverified_aliases:
-        print(f"{name}: platform tags are not visible yet; skipping orphan cleanup", flush=True)
-        return
+    for version in alias_candidates:
+        if delete_version_if_unchanged(root_endpoint, version):
+            print(f"{root_name}: removed platform aliases {', '.join(tags(version))}", flush=True)
 
-    candidates = []
-    for version in current_versions:
-        if tags(version):
-            continue
-        digest = normalize_digest(version.get("name"))
-        if not digest:
-            print(f"{name}: keeping unrecognized untagged version {version.get('name')}", flush=True)
-            continue
-        if digest in referenced:
-            print(f"{name}: keeping referenced digest {digest}", flush=True)
-            continue
-        candidates.append(version)
-
-    for version in candidates:
-        url = f"{endpoint}/{version['id']}"
-        current = request(url)
-        if (
-            not current
-            or current.get("name") != version.get("name")
-            or tags(current)
-            or normalize_digest(current.get("name")) in referenced
-        ):
-            print(f"{name}: version {version['id']} changed; keeping it", flush=True)
-            continue
-        print(f"{name}: removing unreferenced digest {version['name']}", flush=True)
-        request(url, "DELETE")
+    for name, items in refreshed.items():
+        endpoint = versions_endpoint(owner, name)
+        for version in items:
+            digest = normalize_digest(version.get("name"))
+            if tags(version) or not digest or digest in referenced:
+                continue
+            if delete_version_if_unchanged(endpoint, version, require_no_tags=True):
+                print(f"{name}: removed unreferenced digest {digest}", flush=True)
+    return True
 
 
-def reconcile_packages(owner, versions):
-    for package, _ in package_architectures(versions):
-        name = f"home-assistant-{package}"
-        reconcile_package(owner, name)
+def migrate_packages(owner, versions):
+    """Migrate every root/helper family, never creating platform aliases."""
+    for family, arches in package_architectures(versions):
+        migrate_family(owner, family, arches)
 
 
 def cosign_sidecar(repository, tag, read_manifest=inspect):
@@ -413,15 +454,18 @@ def platform_tags(repository, release_tags, arches, read_manifest=inspect):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--reconcile",
+        "--migrate",
         action="store_true",
-        help="tag live platform manifests and remove unreferenced digest versions",
+        help="verify the new root/helper layout and remove old aliases and SHA-only versions",
     )
+    # Keep the old spelling for operators with an already queued workflow run;
+    # it now performs the safe migration and never creates aliases.
+    parser.add_argument("--reconcile", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     owner = os.environ["GITHUB_REPOSITORY_OWNER"]
     versions = json.loads(Path("versions.json").read_text(encoding="utf-8"))
-    if args.reconcile:
-        reconcile_packages(owner, versions)
+    if args.migrate or args.reconcile:
+        migrate_packages(owner, versions)
         return
 
     release = os.environ["CURRENT_RELEASE"]
@@ -434,8 +478,11 @@ def main():
         by_platform = platform_tags(f"ghcr.io/{owner.lower()}/{new_name}", replacements, arches)
         legacy_platforms_retired = True
         for arch in arches:
+            # Retire packages from the former layout (arch-base), while
+            # retaining the new clear-text helper packages as build inputs.
             retired = prune(owner, f"{arch}-{old_name}", newest_python, release, by_platform[arch], retire_package=True)
             legacy_platforms_retired = legacy_platforms_retired and retired
+            prune(owner, helper_package_name(old_name, arch), newest_python, release, replacements)
         prune(owner, old_name, newest_python, release, replacements, retire_package=legacy_platforms_retired)
         prune(owner, new_name, newest_python, release)
 
