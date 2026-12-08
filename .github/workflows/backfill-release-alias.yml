@@ -1,4 +1,4 @@
-name: Backfill release alias
+name: Repair Alpine 3.25 release aliases
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       source_tag:
-        description: Existing multi-arch tag to alias
+        description: Existing clear-text Alpine tag to rebuild
         required: true
         default: "3.25"
         type: string
@@ -25,8 +25,8 @@ concurrency:
 permissions: {}
 
 jobs:
-  backfill:
-    name: Publish release alias
+  repair:
+    name: Rebuild Alpine 3.25 multi-arch aliases
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
@@ -38,7 +38,7 @@ jobs:
       RELEASE_TAG: ${{ inputs.release_tag || '2026.11.1' }}
     steps:
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196c803df7f5f0e # v4.3.0
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
@@ -47,37 +47,53 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify source index and publish release alias
+      - name: Rebuild root indexes from architecture packages
         shell: bash
         run: |
           set -euo pipefail
           owner="${OWNER,,}"
           image="ghcr.io/${owner}/home-assistant-base"
           source="${image}:${SOURCE_TAG}"
-          target="${image}:${SOURCE_TAG}-${RELEASE_TAG}"
+          latest="${image}:latest"
+          release="${image}:${SOURCE_TAG}-${RELEASE_TAG}"
 
           [[ "${SOURCE_TAG}" =~ ^[0-9]+\.[0-9]+$ ]]
           [[ "${RELEASE_TAG}" =~ ^[0-9]{4}\.(0?[1-9]|1[0-2])\.[0-9]+$ ]]
 
-          manifest="$(docker buildx imagetools inspect "${source}" --format '{{json .Manifest}}')"
-          jq -e '
+          # These are the clear-text technical packages produced by the
+          # reusable build workflow. Rebuilding the root index from them also
+          # repairs root indexes whose old untagged child manifests expired.
+          helper_arches=(amd64 aarch64 armv7 armhf i386)
+          sources=()
+          for arch in "${helper_arches[@]}"; do
+            helper="ghcr.io/${owner}/${arch}-home-assistant-base:${SOURCE_TAG}"
+            descriptor="$(docker buildx imagetools inspect "${helper}" --format '{{json .Manifest}}')"
+            digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "${descriptor}")"
+            echo "helper=${helper} digest=${digest}"
+            sources+=("${helper}")
+          done
+
+          docker buildx imagetools create \
+            --tag "${source}" \
+            --tag "${latest}" \
+            --tag "${release}" \
+            "${sources[@]}"
+
+          expected='
             .mediaType == "application/vnd.oci.image.index.v1+json"
             and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length == 1)
             and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length == 1)
-          ' <<< "${manifest}" > /dev/null
-
-          source_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "${manifest}")"
-          docker buildx imagetools create --tag "${target}" "${source}"
-
-          published="$(docker buildx imagetools inspect "${target}" --format '{{json .Manifest}}')"
-          published_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "${published}")"
-          jq -e '
-            .mediaType == "application/vnd.oci.image.index.v1+json"
-            and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length == 1)
-            and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length == 1)
-          ' <<< "${published}" > /dev/null
-
-          echo "source=${source}"
-          echo "source_digest=${source_digest}"
-          echo "target=${target}"
-          echo "published_digest=${published_digest}"
+            and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm" and .platform.variant == "v7")] | length == 1)
+            and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm" and .platform.variant == "v6")] | length == 1)
+            and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "386")] | length == 1)
+          '
+          digests=()
+          for ref in "${source}" "${latest}" "${release}"; do
+            manifest="$(docker buildx imagetools inspect "${ref}" --format '{{json .Manifest}}')"
+            jq -e "${expected}" <<< "${manifest}" > /dev/null
+            digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "${manifest}")"
+            digests+=("${digest}")
+            echo "verified=${ref} digest=${digest}"
+          done
+          [[ "${digests[0]}" == "${digests[1]}" && "${digests[1]}" == "${digests[2]}" ]]
+          echo "verified identical multi-arch digest for ${source}, ${latest}, and ${release}"
