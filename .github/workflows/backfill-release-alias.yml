@@ -20,7 +20,7 @@ on:
 
 concurrency:
   group: backfill-release-alias
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions: {}
 
