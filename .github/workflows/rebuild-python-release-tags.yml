@@ -1,0 +1,89 @@
+name: Rebuild Python release tags
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Stable docker-base release suffix without the leading dash
+        required: true
+        default: "2026.11.1"
+        type: string
+
+permissions: {}
+
+jobs:
+  init:
+    name: Prepare Python release matrix
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Create Python matrix
+        id: matrix
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || '2026.11.1' }}
+        run: |
+          set -euo pipefail
+          [[ "${RELEASE_TAG}" =~ ^[0-9]{4}\.(0?[1-9]|1[0-2])\.[0-9]+$ ]]
+          jq -c --arg release "${RELEASE_TAG}" '
+            (.python | max_by(.version | split(".") | map(tonumber)) | .version) as $newest_python
+            | [
+                .python[] as $python
+                | .alpine[]
+                | select((.dev | not) or $python.version == $newest_python)
+                | {
+                    python_version: $python.version,
+                    alpine_version: .version,
+                    alpine_tag: (if .dev then "dev" else .version end),
+                    tag: (if .dev then "\($python.version)-dev" else "\($python.version)-alpine\(.version)" end),
+                    latest: (.latest and $python.latest),
+                    architectures: ["amd64", "aarch64"]
+                  }
+                | .release_tag = ("\(.tag)-" + $release)
+              ]
+          ' versions.json > matrix.json
+          {
+            echo 'matrix<<EOF'
+            cat matrix.json
+            echo EOF
+          } >> "${GITHUB_OUTPUT}"
+
+  rebuild:
+    name: Python ${{ matrix.python_version }} (Alpine ${{ matrix.alpine_version }})
+    needs: init
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.init.outputs.matrix) }}
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/build-base-image.yml
+    with:
+      architectures: ${{ toJSON(matrix.architectures) }}
+      build-args: |
+        BASE_VERSION=${{ matrix.alpine_tag }}
+        PYTHON_OPTIMIZATIONS=
+      cache-gha-scope: python-release-${{ matrix.python_version }}-alpine${{ matrix.alpine_version }}
+      context: python/${{ matrix.python_version }}
+      emulated-build-args: |
+        PYTHON_OPTIMIZATIONS=
+      image-name: home-assistant-base-python
+      image-tags: |
+        ${{ matrix.release_tag }}
+        ${{ matrix.tag }}
+        ${{ matrix.latest && 'latest' || '' }}
+      labels: |
+        io.hass.base.image=ghcr.io/${{ github.repository_owner }}/home-assistant-base:${{ matrix.alpine_tag }}
+      push: true
+      version: ${{ inputs.release_tag || '2026.11.1' }}
