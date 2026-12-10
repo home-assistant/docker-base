@@ -1,0 +1,73 @@
+name: Repair root multi-arch indexes
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  repair:
+    name: Rebuild root indexes from existing platform manifests
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      OWNER: ${{ github.repository_owner }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Rebuild indexes before retiring helper packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner="${OWNER,,}"
+          arches=(amd64 aarch64 armv7 armhf i386)
+          families=(base base-debian base-ubuntu base-python)
+          for family in "${families[@]}"; do
+            root_name="home-assistant-${family}"
+            root="ghcr.io/${owner}/${root_name}"
+            mapfile -t tags < <(
+              gh api --paginate "/users/${OWNER}/packages/container/${root_name}/versions?per_page=100" \
+                --jq '.[].metadata.container.tags[]' | sort -u
+            )
+            for tag in "${tags[@]}"; do
+              [[ "${tag}" =~ ^sha256[-:] ]] && continue
+              [[ "${tag}" =~ -(amd64|aarch64|armv7|armhf|i386)$ ]] && continue
+              sources=()
+              missing_required=false
+              for arch in "${arches[@]}"; do
+                helper="ghcr.io/${owner}/${arch}-${root_name}:${tag}"
+                if descriptor="$(docker buildx imagetools inspect "${helper}" --format '{{json .Manifest}}' 2>/dev/null)"; then
+                  digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "${descriptor}")"
+                  echo "${root}:${tag}: ${arch}=${digest}"
+                  sources+=("${helper}")
+                elif [[ "${arch}" == amd64 || "${arch}" == aarch64 ]]; then
+                  missing_required=true
+                  echo "::warning::${helper} is unavailable"
+                fi
+              done
+              if [[ "${missing_required}" == true || "${#sources[@]}" -lt 2 ]]; then
+                echo "::warning::Skipping ${root}:${tag}; required platform helpers are incomplete"
+                continue
+              fi
+              docker buildx imagetools create --tag "${root}:${tag}" "${sources[@]}"
+              manifest="$(docker buildx imagetools inspect "${root}:${tag}" --format '{{json .Manifest}}')"
+              jq -e '
+                .mediaType == "application/vnd.oci.image.index.v1+json"
+                and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length == 1)
+                and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length == 1)
+              ' <<< "${manifest}" > /dev/null
+              echo "verified ${root}:${tag}"
+            done
+          done
