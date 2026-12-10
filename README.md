@@ -76,9 +76,9 @@ Every release is published with these tags:
 Python images exist for the newest three Python releases on every stable Alpine release (for example `3.15-alpine3.25`). The `dev` channel combines only the newest Python release with Alpine edge (for example `3.15-dev`).
 `latest` points to the newest Python release that is at least 90 days old, so a fresh release does not become the default right away.
 
-Each tag points to one multi-architecture manifest. The platform builds are stored in clear-text tags in
-technical helper packages such as `amd64-home-assistant-base` and `aarch64-home-assistant-base`.
-Those helper packages are implementation details; users should pull only the multi-arch main package.
+Each tag points to one multi-architecture manifest. Platform builds are assembled directly in the main
+package, so architecture-only helper packages are not published. Users should pull only the multi-arch
+packages listed above.
 
 ### Channels
 
@@ -114,7 +114,7 @@ Details:
 - **Pull requests and pushes** only build the stable releases on `amd64`, `aarch64` and `i386`, to give quick feedback. The slow emulated builds and the `dev` images run on schedule, on release and when started manually.
 - **Python builds.** Runs with publishing disabled build Python on the Alpine Dockerfile from the same checkout. Publishing runs verify the provenance of the Alpine manifest created by that run and build Python against its digest.
 - **Publishing.** Stable upstream releases get the same GitHub release tag in the fork and the full upstream version as a suffix on GHCR, for example `3.25-2026.11.0`. The fork release is published after the images succeed. Weekly and regular manual runs refresh the moving aliases. Signed provenance is stored in GitHub Actions and can be checked with `gh attestation verify oci://ghcr.io/seb5594/home-assistant-base:3.25-2026.11.0 --repo seb5594/home-assistant-base-multi-arch`.
-- **Registry cleanup.** Release builds remove obsolete monthly or daily tags once their release-tagged counterparts exist. A verified migration removes the old root platform aliases and untagged SHA-only versions only after the root index and all helper packages agree. Pinned `-2026.11.0` and `-2026.11.1` tags are retained.
+- **Registry cleanup.** Release builds remove obsolete monthly or daily tags once their release-tagged counterparts exist. A verified migration removes old platform aliases and untagged SHA-only versions while preserving the child manifests referenced by each root index. Pinned `-2026.11.0` and `-2026.11.1` tags are retained.
 - **Failures.** The ARM variants are best effort: if one of them fails, the remaining architectures are still published and the failed job is visible in the run.
 
 ### Setup for your own fork
@@ -200,7 +200,7 @@ Was dieser Fork ergänzt:
 - **Legacy-Architekturen**, überall dort, wo die Distribution sie noch liefert. Ubuntu bietet nur `armv7`, Debian `bookworm` und `testing` haben kein `armhf`.
 - **Zwei Kanäle**: Standard sind die stabilen Releases. Der experimentelle Kanal `dev` basiert auf Alpine `edge`, Debian `testing` und dem neuesten Ubuntu. Er wird jede Woche neu gebaut und kann brechen, wenn sich die Distribution ändert. Auf Alpine `edge` läuft jeweils nur die neueste Python-Version, zum Beispiel `3.15-dev`.
 - **Release-Tags**: Neue stabile Releases von `home-assistant/docker-base` werden täglich erkannt und mit exakt derselben Version veröffentlicht. Der passende GHCR-Tag lautet zum Beispiel `3.25-2026.11.0`.
-- **Multi-Arch-Aufbau**: Das Hauptpaket `home-assistant-base` (sowie Debian, Ubuntu und Python) ist die einzige empfohlene Pull-Quelle. Architektur-Pakete wie `amd64-home-assistant-base` oder `aarch64-home-assistant-base` sind technische Bausteine und nicht für normale Abhängigkeiten gedacht. `latest` zeigt bei Alpine auf 3.25.
+- **Multi-Arch-Aufbau**: Das Hauptpaket `home-assistant-base` (sowie Debian, Ubuntu und Python) ist die einzige Pull-Quelle. Die Plattform-Builds werden direkt im jeweiligen Hauptpaket zu einem OCI-Multi-Arch-Index zusammengesetzt; separate Pakete wie `amd64-home-assistant-base` oder `aarch64-home-assistant-base` werden nicht veröffentlicht. `latest` zeigt bei Alpine auf 3.25.
 - **Automatisches Pinning** der neuesten unterstützten Alpine-, Debian- und Ubuntu-LTS-Releases sowie der drei neuesten Python-Versionen in [`versions.json`](versions.json), täglich geprüft.
 - **Abgleich mit dem Quell-Repository**: Neue Komponentenversionen, Patches und Python-Versionen aus `home-assistant/docker-base` werden täglich eingespielt. Eigene Änderungen an den übernommenen Dateien sind bewusst minimal gehalten. Bei einem Konflikt wird nichts gepusht, stattdessen wird ein Issue angelegt.
 - **Wöchentlich neu gebaute Images**, damit Sicherheitsupdates des Betriebssystems enthalten sind.

@@ -175,6 +175,75 @@ def verify_family(owner, family, arches, root_versions, helper_versions):
     return verified
 
 
+def verify_root_family(owner, family, arches, root_versions):
+    """Verify a root-only OCI layout without architecture helper packages."""
+    root_name = f"home-assistant-{family}"
+    root_repository = f"ghcr.io/{owner.lower()}/{root_name}"
+    root_tags = {
+        tag for tag in collect_tags(root_versions)
+        if not is_platform_alias(tag) and not COSIGN_TAG.fullmatch(tag)
+    }
+    required = [arch for arch in arches if arch in {"amd64", "aarch64"}]
+    if not required:
+        required = list(arches)
+    verified = set()
+    for tag in sorted(root_tags):
+        manifest = inspect(f"{root_repository}:{tag}")
+        platform_digests = manifest_platform_digests(manifest, arches)
+        if platform_digests and all(arch in platform_digests for arch in required):
+            verified.add(tag)
+
+    if "latest" in root_tags and "latest" not in verified:
+        print(f"{root_name}: latest is not a verified multi-arch index", flush=True)
+        return set()
+    if not verified:
+        print(f"{root_name}: no root tag could be verified", flush=True)
+    return verified
+
+
+def migrate_root_family(owner, family, arches, root_versions):
+    """Prune a root-only package while preserving OCI index children."""
+    root_name = f"home-assistant-{family}"
+    root_endpoint = versions_endpoint(owner, root_name)
+    verified_tags = verify_root_family(owner, family, arches, root_versions)
+    if not verified_tags:
+        print(f"{root_name}: migration not verified; no versions will be deleted", flush=True)
+        return False
+
+    snapshot = package_snapshot(root_versions)
+    refreshed = list_versions(root_endpoint)
+    if package_snapshot(refreshed) != snapshot:
+        print(f"{root_name}: tags/digests changed during verification; skipping deletion", flush=True)
+        return False
+
+    referenced = {
+        digest for digest in version_tag_map(refreshed).values() if digest
+    }
+    repository = f"ghcr.io/{owner.lower()}/{root_name}"
+    for tag in sorted(verified_tags):
+        manifest = inspect(f"{repository}:{tag}")
+        for descriptor in manifest.get("manifests", []):
+            digest = normalize_digest(descriptor.get("digest"))
+            if digest:
+                referenced.add(digest)
+
+    alias_candidates = [
+        version for version in refreshed
+        if tags(version) and all(is_platform_alias(tag) for tag in tags(version))
+    ]
+    for version in alias_candidates:
+        if delete_version_if_unchanged(root_endpoint, version):
+            print(f"{root_name}: removed platform aliases {', '.join(tags(version))}", flush=True)
+
+    for version in refreshed:
+        digest = normalize_digest(version.get("name"))
+        if tags(version) or not digest or digest in referenced:
+            continue
+        if delete_version_if_unchanged(root_endpoint, version, require_no_tags=True):
+            print(f"{root_name}: removed unreferenced digest {digest}", flush=True)
+    return True
+
+
 def delete_version_if_unchanged(endpoint, version, *, require_no_tags=False):
     """Delete a package version only after an immediate tag/digest re-check."""
     url = f"{endpoint}/{version['id']}"
@@ -202,6 +271,8 @@ def migrate_family(owner, family, arches):
         arch: list_versions(versions_endpoint(owner, helper_package_name(family, arch)))
         for arch in arches
     }
+    if all(not helper_versions[arch] for arch in arches):
+        return migrate_root_family(owner, family, arches, root_versions)
     if any(not helper_versions[arch] for arch in arches):
         print(f"{root_name}: helper package set is incomplete; skipping migration", flush=True)
         return False

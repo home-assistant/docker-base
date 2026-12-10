@@ -1,0 +1,52 @@
+name: Retire architecture packages
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  retire:
+    name: Remove architecture-only GHCR packages
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      OWNER: ${{ github.repository_owner }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+
+      - name: Verify the user-facing packages before deletion
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner="${OWNER,,}"
+          for name in home-assistant-base home-assistant-base-debian home-assistant-base-ubuntu home-assistant-base-python; do
+            image="ghcr.io/${owner}/${name}:latest"
+            manifest="$(docker buildx imagetools inspect "${image}" --format '{{json .Manifest}}')"
+            jq -e '
+              .mediaType == "application/vnd.oci.image.index.v1+json"
+              and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length == 1)
+              and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length == 1)
+            ' <<< "${manifest}" > /dev/null
+            echo "verified ${image}"
+          done
+
+      - name: Delete architecture-only packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(
+            amd64-home-assistant-base aarch64-home-assistant-base armv7-home-assistant-base armhf-home-assistant-base i386-home-assistant-base
+            amd64-home-assistant-base-debian aarch64-home-assistant-base-debian armv7-home-assistant-base-debian armhf-home-assistant-base-debian i386-home-assistant-base-debian
+            amd64-home-assistant-base-ubuntu aarch64-home-assistant-base-ubuntu armv7-home-assistant-base-ubuntu armhf-home-assistant-base-ubuntu i386-home-assistant-base-ubuntu
+            amd64-home-assistant-base-python aarch64-home-assistant-base-python armv7-home-assistant-base-python armhf-home-assistant-base-python i386-home-assistant-base-python
+          )
+          for package in "${packages[@]}"; do
+            echo "deleting ${package}"
+            gh api --method DELETE --silent "/user/packages/container/${package}"
+          done

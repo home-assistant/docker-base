@@ -176,6 +176,46 @@ class PruneTagsTest(unittest.TestCase):
             ],
         )
 
+    def test_root_only_migration_prunes_without_helper_packages(self):
+        root = [
+            digest_version(1, "f" * 64, "3.25", "latest"),
+            digest_version(2, "c" * 64, "3.24-amd64"),
+            digest_version(3, "d" * 64),
+        ]
+
+        def versions(endpoint):
+            package = endpoint.split("/packages/container/", 1)[1].split("/versions", 1)[0]
+            return root if package == "home-assistant-base" else []
+
+        def request_side_effect(url, method="GET"):
+            if method == "DELETE":
+                return None
+            identifier = url.rsplit("/", 1)[1]
+            return next(version for version in root if str(version["id"]) == identifier)
+
+        manifest = {
+            "manifests": [
+                {"digest": "sha256:" + "a" * 64, "platform": {"os": "linux", "architecture": "amd64"}},
+                {"digest": "sha256:" + "b" * 64, "platform": {"os": "linux", "architecture": "arm64"}},
+            ]
+        }
+        with (
+            patch.dict(cleanup.os.environ, {"GITHUB_API_URL": "https://api.example.test"}),
+            patch.object(cleanup, "list_versions", side_effect=versions),
+            patch.object(cleanup, "inspect", return_value=manifest),
+            patch.object(cleanup, "request", side_effect=request_side_effect) as request,
+        ):
+            cleanup.migrate_family("owner", "base", ["amd64", "aarch64"])
+
+        deleted = [call.args for call in request.call_args_list if len(call.args) == 2 and call.args[1] == "DELETE"]
+        self.assertEqual(
+            deleted,
+            [
+                ("https://api.example.test/users/owner/packages/container/home-assistant-base/versions/2", "DELETE"),
+                ("https://api.example.test/users/owner/packages/container/home-assistant-base/versions/3", "DELETE"),
+            ],
+        )
+
     def test_migration_aborts_when_a_digest_changes_before_delete(self):
         root = [digest_version(1, "f" * 64, "3.25", "latest")]
         changed_root = [digest_version(1, "e" * 64, "3.25", "latest")]

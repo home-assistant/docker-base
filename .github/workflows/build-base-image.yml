@@ -1,8 +1,9 @@
 name: Reusable workflow building a multi-arch image
 
 # Build native and legacy platforms on their original runners. Each platform is
-# first published to its clear-text architecture package; the main package is
-# then assembled as a single OCI multi-arch index from those platform images.
+# published into the main package and then assembled as a single OCI multi-arch
+# index. This keeps the repository package overview limited to user-facing
+# multi-arch packages; platform manifests remain implementation details.
 
 on:
   workflow_call:
@@ -99,7 +100,7 @@ jobs:
             | {include: [
                 .[] as $arch
                 | ($targets[$arch] // error("Unsupported architecture: " + $arch))
-                + {arch: $arch, image: "\($prefix)/\($arch)-\($name)"}
+                + {arch: $arch, image: "\($prefix)/\($name)"}
               ]}
           ' <<< "${ARCHITECTURES}")"
           echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
@@ -296,7 +297,7 @@ jobs:
             if [[ -f "manifest-digests/${arch}" ]] &&
                read -r digest < "manifest-digests/${arch}" &&
                [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              sources+=("ghcr.io/${OWNER,,}/${arch}-${IMAGE_NAME}@${digest}")
+              sources+=("ghcr.io/${OWNER,,}/${IMAGE_NAME}@${digest}")
             elif [[ "${arch}" == amd64 || "${arch}" == aarch64 ]]; then
               echo "::error::Missing required ${arch} image from this run for ${image}:${tags[0]}"
               exit 1

@@ -24,6 +24,8 @@ workflows:
         - 'docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e'
     '.github/workflows/update.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+    '.github/workflows/retire-architecture-packages.yml':
+        - 'docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e'
 dependencies:
     'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6':
         ref: 'v4.2.2'
