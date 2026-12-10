@@ -48,5 +48,12 @@ jobs:
           )
           for package in "${packages[@]}"; do
             echo "deleting ${package}"
-            gh api --method DELETE --silent "/user/packages/container/${package}"
+            if response="$(gh api --method DELETE --silent "/user/packages/container/${package}" 2>&1)"; then
+              echo "deleted ${package}"
+            elif grep -q "HTTP 404" <<< "${response}"; then
+              echo "already absent ${package}"
+            else
+              echo "::error::Failed to delete ${package}: ${response}"
+              exit 1
+            fi
           done
