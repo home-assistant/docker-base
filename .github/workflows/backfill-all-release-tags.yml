@@ -1,0 +1,104 @@
+name: Backfill all release tags
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Stable docker-base release suffix without the leading dash
+        required: true
+        default: "2026.11.1"
+        type: string
+
+permissions: {}
+
+jobs:
+  backfill:
+    name: Backfill every pinned image tag
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      OWNER: ${{ github.repository_owner }}
+      RELEASE_TAG: ${{ inputs.release_tag || '2026.11.1' }}
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish missing release aliases
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner="${OWNER,,}"
+          [[ "${RELEASE_TAG}" =~ ^[0-9]{4}\.(0?[1-9]|1[0-2])\.[0-9]+$ ]]
+
+          expected='
+            .mediaType == "application/vnd.oci.image.index.v1+json"
+            and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length == 1)
+            and ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length == 1)
+          '
+
+          alias_tag() {
+            local package="$1"
+            local source_tag="$2"
+            local image="ghcr.io/${owner}/${package}"
+            local target_tag="${source_tag}-${RELEASE_TAG}"
+            local source_manifest source_digest target_manifest target_digest
+
+            source_manifest="$(docker buildx imagetools inspect "${image}:${source_tag}" --format '{{json .Manifest}}')"
+            jq -e "${expected}" <<< "${source_manifest}" > /dev/null
+            source_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "${source_manifest}")"
+
+            if target_manifest="$(docker buildx imagetools inspect "${image}:${target_tag}" --format '{{json .Manifest}}' 2>/dev/null)"; then
+              target_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "${target_manifest}" || true)"
+              if [[ "${target_digest}" == "${source_digest}" ]]; then
+                echo "already aligned ${image}:${target_tag}=${source_digest}"
+                return
+              fi
+            fi
+
+            docker buildx imagetools create --tag "${image}:${target_tag}" "${image}:${source_tag}"
+            target_manifest="$(docker buildx imagetools inspect "${image}:${target_tag}" --format '{{json .Manifest}}')"
+            jq -e "${expected}" <<< "${target_manifest}" > /dev/null
+            target_digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "${target_manifest}")"
+            [[ "${target_digest}" == "${source_digest}" ]]
+            echo "aligned ${image}:${target_tag}=${target_digest}"
+          }
+
+          mapfile -t alpine_tags < <(jq -r '.alpine[] | if .dev then "dev" elif .version != "edge" then .version else empty end' versions.json)
+          for tag in "${alpine_tags[@]}"; do
+            alias_tag home-assistant-base "${tag}"
+          done
+
+          mapfile -t debian_tags < <(jq -r '.debian[] | if .dev then "dev" else .version end' versions.json)
+          for tag in "${debian_tags[@]}"; do
+            alias_tag home-assistant-base-debian "${tag}"
+          done
+
+          mapfile -t ubuntu_tags < <(jq -r '.ubuntu[] | if .dev then "dev" else .version end' versions.json)
+          for tag in "${ubuntu_tags[@]}"; do
+            alias_tag home-assistant-base-ubuntu "${tag}"
+          done
+
+          mapfile -t alpine_versions < <(jq -r '.alpine[] | select(.dev | not) | .version' versions.json)
+          mapfile -t python_versions < <(jq -r '.python[].version' versions.json)
+          for python_version in "${python_versions[@]}"; do
+            for alpine_version in "${alpine_versions[@]}"; do
+              alias_tag home-assistant-base-python "${python_version}-alpine${alpine_version}"
+            done
+          done
+          newest_python="$(jq -r '.python | max_by(.version | split(".") | map(tonumber)) | .version' versions.json)"
+          alias_tag home-assistant-base-python "${newest_python}-dev"
