@@ -135,7 +135,7 @@ RUN \
     && ln -s python3-config python-config
 
 # Install pip
-ARG PIP_VERSION=26.3
+ARG PIP_VERSION=26.3.1
 
 RUN \
     --mount=type=cache,target=/root/.cache/pip,sharing=locked \
