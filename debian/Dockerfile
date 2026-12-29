@@ -35,6 +35,10 @@ RUN \
 RUN \
     rm -f /etc/apt/apt.conf.d/docker-clean
 
+# Set to a new value (e.g. the release version) to skip the build cache from here
+# on and install the latest packages
+ARG CACHE_BUST=""
+
 # Base system packages
 RUN \
     --mount=type=cache,target=/var/cache/apt,sharing=locked \
