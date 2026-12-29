@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        alpine_version: ["3.22", "3.23", "3.24"]
+        alpine_version: ["3.22", "3.23", "3.24", "3.25"]
     permissions:
       contents: read
       id-token: write # For cosign signing
