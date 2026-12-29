@@ -19,7 +19,7 @@ We support versions that are not EOL: https://alpinelinux.org/releases/
 
 | Image | OS | Tags | latest |
 |-------|----|------|--------|
-| base | Alpine | 3.22, 3.23, 3.24, 3.25 | 3.24 |
+| base | Alpine | 3.23, 3.24, 3.25 | 3.25 |
 
 ### jemalloc
 
@@ -31,7 +31,7 @@ We support the latest 3 releases with the latest 3 Alpine versions.
 
 | Image | OS | Python versions | Tags | latest |
 |-------|----|-----------------|------|--------|
-| base-python | Alpine | 3.13, 3.14, 3.15 | 3.13-alpine3.22, 3.13-alpine3.23, 3.13-alpine3.24, 3.14-alpine3.22, 3.14-alpine3.23, 3.14-alpine3.24, 3.15-alpine3.22, 3.15-alpine3.23, 3.15-alpine3.24 | 3.14-alpine3.24 |
+| base-python | Alpine | 3.13, 3.14, 3.15 | 3.13-alpine3.23, 3.13-alpine3.24, 3.13-alpine3.25, 3.14-alpine3.23, 3.14-alpine3.24, 3.14-alpine3.25, 3.15-alpine3.23, 3.15-alpine3.24, 3.15-alpine3.25 | 3.14-alpine3.25 |
 
 ## Others
 
@@ -96,12 +96,12 @@ docker buildx build \
   ubuntu/
 ```
 
-Python 3.14 image, using the Home Assistant Alpine 3.24 base image from GHCR:
+Python 3.14 image, using the Home Assistant Alpine 3.25 base image from GHCR:
 
 ```bash
 docker buildx build \
   --build-arg BASE_IMAGE=ghcr.io/home-assistant/base \
-  --build-arg BASE_VERSION=3.24 \
-  -t base-python:3.14-alpine3.24 \
+  --build-arg BASE_VERSION=3.25 \
+  -t base-python:3.14-alpine3.25 \
   python/3.14/
 ```

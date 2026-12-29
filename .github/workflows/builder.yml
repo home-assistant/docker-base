@@ -11,7 +11,7 @@ on:
 env:
   REGISTRY_PREFIX: ghcr.io/${{ github.repository_owner }}
   ARCHITECTURES: '["amd64", "aarch64"]'
-  ALPINE_LATEST: "3.24"
+  ALPINE_LATEST: "3.25"
   DEBIAN_LATEST: "trixie"
   UBUNTU_LATEST: "26.04"
   PYTHON_LATEST: "3.14"
@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        alpine_version: ["3.22", "3.23", "3.24", "3.25"]
+        alpine_version: ["3.23", "3.24", "3.25"]
     permissions:
       contents: read
       id-token: write # For cosign signing
@@ -154,7 +154,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        alpine_version: ["3.22", "3.23", "3.24"]
+        alpine_version: ["3.23", "3.24", "3.25"]
         python_version: ["3.13", "3.14", "3.15"]
     permissions:
       contents: read
