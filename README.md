@@ -19,7 +19,7 @@ We support versions that are not EOL: https://alpinelinux.org/releases/
 
 | Image | OS | Tags | latest |
 |-------|----|------|--------|
-| base | Alpine | 3.22, 3.23, 3.24 | 3.24 |
+| base | Alpine | 3.22, 3.23, 3.24, 3.25 | 3.24 |
 
 ### jemalloc
 
