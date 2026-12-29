@@ -77,6 +77,8 @@ jobs:
       architectures: ${{ needs.init.outputs.architectures }}
       build-args: |
         ALPINE_VERSION=${{ matrix.alpine_version }}
+        CACHE_BUST=${{ github.event_name == 'release' && needs.init.outputs.version || '' }}
+      cache-gha: ${{ github.event_name != 'release' }}
       cache-gha-scope: alpine-${{ matrix.alpine_version }}
       cache-image-tag: ${{ matrix.alpine_version }}
       context: alpine
@@ -106,6 +108,8 @@ jobs:
       architectures: ${{ needs.init.outputs.architectures }}
       build-args: |
         DEBIAN_VERSION=${{ matrix.debian_version }}
+        CACHE_BUST=${{ github.event_name == 'release' && needs.init.outputs.version || '' }}
+      cache-gha: ${{ github.event_name != 'release' }}
       cache-gha-scope: debian-${{ matrix.debian_version }}
       cache-image-tag: ${{ matrix.debian_version }}
       context: debian
@@ -135,6 +139,8 @@ jobs:
       architectures: ${{ needs.init.outputs.architectures }}
       build-args: |
         UBUNTU_VERSION=${{ matrix.ubuntu_version }}
+        CACHE_BUST=${{ github.event_name == 'release' && needs.init.outputs.version || '' }}
+      cache-gha: ${{ github.event_name != 'release' }}
       cache-gha-scope: ubuntu-${{ matrix.ubuntu_version }}
       cache-image-tag: ${{ matrix.ubuntu_version }}
       context: ubuntu
@@ -166,6 +172,7 @@ jobs:
       build-args: |
         BASE_IMAGE=ghcr.io/${{ github.repository_owner }}/base
         BASE_VERSION=${{ matrix.alpine_version }}
+      cache-gha: ${{ github.event_name != 'release' }}
       cache-gha-scope: python-${{ matrix.python_version }}-alpine${{ matrix.alpine_version }}
       cache-image-tag: ${{ matrix.python_version }}-alpine${{ matrix.alpine_version }}
       context: python/${{ matrix.python_version }}

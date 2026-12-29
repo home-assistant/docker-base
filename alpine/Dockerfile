@@ -60,6 +60,10 @@ RUN \
 # Content created in the build stage
 COPY --link --from=jemalloc-build / /
 
+# Set to a new value (e.g. the release version) to skip the build cache from here
+# on and install the latest packages
+ARG CACHE_BUST=""
+
 # Base system packages
 RUN \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
